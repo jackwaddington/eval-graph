@@ -1,0 +1,49 @@
+#! nginx-deployment.yaml
+# Generated code, do not edit
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+    name: nginx
+    namespace: eval-graph
+    labels:
+        com.docker.compose.project: eval-graph
+        com.docker.compose.service: nginx
+spec:
+    replicas: 1
+    selector:
+        matchLabels:
+            com.docker.compose.project: eval-graph
+            com.docker.compose.service: nginx
+    strategy:
+        type: Recreate
+    template:
+        metadata:
+            labels:
+                com.docker.compose.project: eval-graph
+                com.docker.compose.service: nginx
+                com.docker.compose.network.default: "true"
+        spec:
+            restartPolicy: unless-stopped
+            containers:
+                - name: nginx
+                  image: nginx:alpine
+                  imagePullPolicy: IfNotPresent
+                  ports:
+                    - name: nginx-80
+                      containerPort: 80
+                  volumeMounts:
+                    - name: etc-nginx-nginx-conf
+                      mountPath: /etc/nginx/nginx.conf
+                      readOnly: true
+                    - name: usr-share-nginx-html
+                      mountPath: /usr/share/nginx/html
+                      readOnly: true
+            volumes:
+                - name: etc-nginx-nginx-conf
+                  hostPath:
+                    path: /Users/jack/github/eval-graph/nginx/nginx.conf
+                  readOnly: true
+                - name: usr-share-nginx-html
+                  hostPath:
+                    path: /Users/jack/github/eval-graph/frontend
+                  readOnly: true

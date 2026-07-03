@@ -1,0 +1,569 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>eval-graph</title>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+
+    body {
+      background: #0a0a0a;
+      color: #e0e0e0;
+      font-family: 'SF Mono', 'Fira Code', monospace;
+      overflow: hidden;
+      height: 100vh;
+    }
+
+    #canvas { display: block; }
+
+    /* ── Controls bar ── */
+    #controls {
+      position: fixed;
+      bottom: 0;
+      left: 0;
+      right: 0;
+      background: rgba(10,10,10,0.9);
+      border-top: 1px solid #1e1e1e;
+      padding: 0.75rem 1.5rem;
+      display: flex;
+      align-items: center;
+      gap: 1.2rem;
+      backdrop-filter: blur(8px);
+    }
+
+    #slider {
+      flex: 1;
+      -webkit-appearance: none;
+      height: 3px;
+      background: #222;
+      outline: none;
+      cursor: pointer;
+    }
+
+    #slider::-webkit-slider-thumb {
+      -webkit-appearance: none;
+      width: 14px;
+      height: 14px;
+      border-radius: 50%;
+      background: #00babc;
+      cursor: pointer;
+    }
+
+    .date-label {
+      font-size: 0.75rem;
+      color: #555;
+      min-width: 5.5rem;
+      text-align: right;
+    }
+
+    .ctrl-btn {
+      background: none;
+      border: 1px solid #333;
+      color: #888;
+      font-family: inherit;
+      font-size: 0.75rem;
+      padding: 0.3rem 0.7rem;
+      cursor: pointer;
+      white-space: nowrap;
+    }
+
+    .ctrl-btn:hover { border-color: #666; color: #ccc; }
+
+    /* ── Stats panel ── */
+    #stats {
+      position: fixed;
+      top: 1rem;
+      right: 1rem;
+      background: rgba(10,10,10,0.85);
+      border: 1px solid #1e1e1e;
+      padding: 0.9rem 1.1rem;
+      font-size: 0.75rem;
+      line-height: 1.9;
+      color: #666;
+      backdrop-filter: blur(8px);
+      min-width: 160px;
+    }
+
+    #stats span { color: #ccc; float: right; margin-left: 1.5rem; }
+
+    /* ── Legend ── */
+    #legend {
+      position: fixed;
+      top: 1rem;
+      left: 1rem;
+      background: rgba(10,10,10,0.85);
+      border: 1px solid #1e1e1e;
+      padding: 0.9rem 1.1rem;
+      font-size: 0.72rem;
+      line-height: 2;
+      color: #555;
+      backdrop-filter: blur(8px);
+    }
+
+    .dot {
+      display: inline-block;
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      margin-right: 6px;
+      vertical-align: middle;
+    }
+
+    /* ── Tooltip ── */
+    #tooltip {
+      position: fixed;
+      background: rgba(10,10,10,0.95);
+      border: 1px solid #2a2a2a;
+      padding: 0.65rem 0.9rem;
+      font-size: 0.72rem;
+      line-height: 1.8;
+      color: #999;
+      pointer-events: none;
+      display: none;
+      max-width: 220px;
+    }
+
+    #tooltip strong { color: #fff; display: block; margin-bottom: 0.2rem; }
+
+    /* ── Loading overlay ── */
+    #overlay {
+      position: fixed;
+      inset: 0;
+      background: #0a0a0a;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 0.85rem;
+      color: #444;
+      z-index: 99;
+    }
+  </style>
+</head>
+<body>
+
+  <div id="overlay">Loading graph...</div>
+  <canvas id="canvas"></canvas>
+
+  <div id="controls">
+    <span class="date-label" id="date-min">—</span>
+    <input type="range" id="slider" min="0" max="1000" value="1000">
+    <span class="date-label" id="date-current" style="text-align:left">—</span>
+    <button class="ctrl-btn" id="play-btn" onclick="togglePlay()">▶ Play</button>
+    <button class="ctrl-btn" onclick="exportPNG()">Export PNG</button>
+  </div>
+
+  <div id="stats">
+    Nodes <span id="s-nodes">—</span><br>
+    Edges <span id="s-edges">—</span><br>
+    Completers <span id="s-completers">—</span>
+  </div>
+
+  <div id="legend">
+    <div><span class="dot" style="background:#00babc"></span>You</div>
+    <div><span class="dot" style="background:#ffffff"></span>Completed ft_transcendence</div>
+    <div><span class="dot" style="background:#4a90d9"></span>Active</div>
+    <div><span class="dot" style="background:#2a2a2a;border:1px solid #444"></span>Blackholed</div>
+  </div>
+
+  <div id="tooltip"></div>
+
+  <script>
+    const canvas = document.getElementById('canvas');
+    const ctx = canvas.getContext('2d');
+    const tooltip = document.getElementById('tooltip');
+    const slider = document.getElementById('slider');
+
+    let W, H;
+    let allNodes = [], allEdges = [];
+    let visibleNodes = [], visibleEdges = [];
+    let nodeMap = {};
+    let timestamps = [];     // sorted unique timestamps from edges
+    let minTs, maxTs, currentTs;
+    let animFrame;
+    let playing = false;
+    let playTimer = null;
+
+    // Force sim state
+    let positions = {};      // id → {x, y}
+    let velocities = {};     // id → {vx, vy}
+    let simRunning = true;
+
+    // Interaction
+    let hovered = null;
+    let dragging = null;
+    let dragOffX = 0, dragOffY = 0;
+    let panX = 0, panY = 0;
+    let panStartX, panStartY, panStartMX, panStartMY;
+    let isPanning = false;
+    let zoom = 1;
+
+    // ── Load graph ─────────────────────────────────────────────────────────
+
+    async function loadGraph() {
+      const params = new URLSearchParams(window.location.search);
+      const login = params.get('user');
+      if (!login) { window.location.href = '/'; return; }
+
+      const resp = await fetch(`/api/graph/${encodeURIComponent(login)}`, { credentials: 'include' });
+      if (!resp.ok) { window.location.href = '/loading.html'; return; }
+
+      const data = await resp.json();
+      allNodes = data.nodes;
+      allEdges = data.edges;
+
+      // Build timestamp range
+      const tsSet = new Set();
+      for (const e of allEdges) {
+        if (e.first_at) tsSet.add(e.first_at);
+      }
+      timestamps = [...tsSet].sort();
+      minTs = timestamps[0] || null;
+      maxTs = timestamps[timestamps.length - 1] || null;
+      currentTs = maxTs;
+
+      nodeMap = {};
+      for (const n of allNodes) nodeMap[n.id] = n;
+
+      resize();
+      initPositions();
+      updateView();
+      document.getElementById('overlay').style.display = 'none';
+      requestAnimationFrame(tick);
+    }
+
+    // ── Resize ─────────────────────────────────────────────────────────────
+
+    function resize() {
+      W = canvas.width = window.innerWidth;
+      H = canvas.height = window.innerHeight;
+    }
+
+    // ── Positions ──────────────────────────────────────────────────────────
+
+    function initPositions() {
+      for (const n of allNodes) {
+        positions[n.id] = {
+          x: W / 2 + (Math.random() - 0.5) * 300,
+          y: H / 2 + (Math.random() - 0.5) * 300,
+        };
+        velocities[n.id] = { vx: 0, vy: 0 };
+      }
+    }
+
+    // ── View filter ────────────────────────────────────────────────────────
+
+    function updateView() {
+      if (!currentTs) {
+        visibleEdges = allEdges;
+        visibleNodes = allNodes;
+      } else {
+        visibleEdges = allEdges.filter(e => e.first_at && e.first_at <= currentTs);
+        const activeIds = new Set();
+        for (const e of visibleEdges) {
+          activeIds.add(e.source);
+          activeIds.add(e.target);
+        }
+        // Always show "me"
+        for (const n of allNodes) if (n.is_me) activeIds.add(n.id);
+        visibleNodes = allNodes.filter(n => activeIds.has(n.id));
+      }
+
+      updateStats();
+      updateDateLabel();
+    }
+
+    function updateStats() {
+      document.getElementById('s-nodes').textContent = visibleNodes.length;
+      document.getElementById('s-edges').textContent = visibleEdges.length;
+      document.getElementById('s-completers').textContent = visibleNodes.filter(n => n.completed).length;
+    }
+
+    function updateDateLabel() {
+      document.getElementById('date-min').textContent = minTs ? minTs.slice(0, 10) : '—';
+      document.getElementById('date-current').textContent = currentTs ? currentTs.slice(0, 10) : '—';
+    }
+
+    // ── Slider ─────────────────────────────────────────────────────────────
+
+    slider.addEventListener('input', () => {
+      const idx = Math.round((slider.value / 1000) * (timestamps.length - 1));
+      currentTs = timestamps[idx] || maxTs;
+      updateView();
+    });
+
+    // ── Playback ───────────────────────────────────────────────────────────
+
+    function togglePlay() {
+      playing = !playing;
+      document.getElementById('play-btn').textContent = playing ? '⏸ Pause' : '▶ Play';
+      if (playing) {
+        let idx = Math.round((slider.value / 1000) * (timestamps.length - 1));
+        if (idx >= timestamps.length - 1) idx = 0;
+        playTimer = setInterval(() => {
+          idx = Math.min(idx + 1, timestamps.length - 1);
+          slider.value = Math.round((idx / (timestamps.length - 1)) * 1000);
+          currentTs = timestamps[idx];
+          updateView();
+          if (idx >= timestamps.length - 1) { playing = false; clearInterval(playTimer); document.getElementById('play-btn').textContent = '▶ Play'; }
+        }, 60);
+      } else {
+        clearInterval(playTimer);
+      }
+    }
+
+    // ── Node colour ────────────────────────────────────────────────────────
+
+    const BLACKHOLE_DAYS = 120;
+
+    function nodeColor(n) {
+      if (n.is_me) return '#00babc';
+      if (n.completed) return '#ffffff';
+
+      // Blackholed: last activity > 120 days ago and not completed
+      if (n.last_at) {
+        const daysSince = (Date.now() - new Date(n.last_at)) / 86400000;
+        if (daysSince > BLACKHOLE_DAYS) return '#2a2a2a';
+      }
+      return '#4a90d9';
+    }
+
+    function nodeRadius(n) {
+      return n.is_me ? 10 : 5;
+    }
+
+    // ── Force simulation ───────────────────────────────────────────────────
+
+    const REPULSION = 800;
+    const ATTRACTION = 0.012;
+    const DAMPING = 0.85;
+    const CENTER_STRENGTH = 0.015;
+
+    function stepSim() {
+      if (!simRunning) return;
+
+      const ids = visibleNodes.map(n => n.id);
+      const edgeSet = visibleEdges;
+
+      // Repulsion
+      for (let i = 0; i < ids.length; i++) {
+        for (let j = i + 1; j < ids.length; j++) {
+          const a = ids[i], b = ids[j];
+          const pa = positions[a], pb = positions[b];
+          if (!pa || !pb) continue;
+          const dx = pb.x - pa.x;
+          const dy = pb.y - pa.y;
+          const dist2 = dx * dx + dy * dy + 1;
+          const force = REPULSION / dist2;
+          const fx = dx * force, fy = dy * force;
+          velocities[a].vx -= fx; velocities[a].vy -= fy;
+          velocities[b].vx += fx; velocities[b].vy += fy;
+        }
+      }
+
+      // Attraction along edges
+      for (const e of edgeSet) {
+        const pa = positions[e.source], pb = positions[e.target];
+        if (!pa || !pb) continue;
+        const dx = pb.x - pa.x;
+        const dy = pb.y - pa.y;
+        const dist = Math.sqrt(dx * dx + dy * dy) || 1;
+        const force = dist * ATTRACTION;
+        const fx = (dx / dist) * force, fy = (dy / dist) * force;
+        velocities[e.source].vx += fx; velocities[e.source].vy += fy;
+        velocities[e.target].vx -= fx; velocities[e.target].vy -= fy;
+      }
+
+      // Centre pull
+      const cx = W / 2, cy = H / 2;
+      for (const id of ids) {
+        const p = positions[id];
+        if (!p) continue;
+        if (dragging && dragging === id) continue;
+        velocities[id].vx += (cx - p.x) * CENTER_STRENGTH;
+        velocities[id].vy += (cy - p.y) * CENTER_STRENGTH;
+        velocities[id].vx *= DAMPING;
+        velocities[id].vy *= DAMPING;
+        p.x += velocities[id].vx;
+        p.y += velocities[id].vy;
+      }
+    }
+
+    // ── Render ─────────────────────────────────────────────────────────────
+
+    function tick() {
+      stepSim();
+      render();
+      requestAnimationFrame(tick);
+    }
+
+    function render() {
+      ctx.clearRect(0, 0, W, H);
+      ctx.save();
+      ctx.translate(panX, panY);
+      ctx.scale(zoom, zoom);
+
+      // Edges
+      for (const e of visibleEdges) {
+        const pa = positions[e.source], pb = positions[e.target];
+        if (!pa || !pb) continue;
+        const alpha = Math.min(0.6, 0.1 + e.weight * 0.05);
+        ctx.strokeStyle = `rgba(255,255,255,${alpha})`;
+        ctx.lineWidth = Math.min(3, 0.5 + e.weight * 0.2) / zoom;
+        ctx.beginPath();
+        ctx.moveTo(pa.x, pa.y);
+        ctx.lineTo(pb.x, pb.y);
+        ctx.stroke();
+      }
+
+      // Nodes
+      for (const n of visibleNodes) {
+        const p = positions[n.id];
+        if (!p) continue;
+        const r = nodeRadius(n);
+        const color = nodeColor(n);
+
+        if (n.is_me) {
+          ctx.shadowColor = '#00babc';
+          ctx.shadowBlur = 16;
+        }
+
+        ctx.fillStyle = color;
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, r, 0, Math.PI * 2);
+        ctx.fill();
+
+        if (n.is_me) {
+          ctx.shadowBlur = 0;
+          ctx.shadowColor = 'transparent';
+        }
+
+        if (n === hovered) {
+          ctx.strokeStyle = '#fff';
+          ctx.lineWidth = 1.5 / zoom;
+          ctx.stroke();
+        }
+      }
+
+      ctx.restore();
+    }
+
+    // ── Hover / tooltip ────────────────────────────────────────────────────
+
+    function worldPos(mx, my) {
+      return {
+        x: (mx - panX) / zoom,
+        y: (my - panY) / zoom,
+      };
+    }
+
+    canvas.addEventListener('mousemove', e => {
+      if (isPanning) {
+        panX = panStartX + (e.clientX - panStartMX);
+        panY = panStartY + (e.clientY - panStartMY);
+        return;
+      }
+      if (dragging) {
+        const wp = worldPos(e.clientX, e.clientY);
+        positions[dragging].x = wp.x + dragOffX;
+        positions[dragging].y = wp.y + dragOffY;
+        return;
+      }
+
+      const wp = worldPos(e.clientX, e.clientY);
+      hovered = null;
+      for (const n of visibleNodes) {
+        const p = positions[n.id];
+        if (!p) continue;
+        const dx = wp.x - p.x, dy = wp.y - p.y;
+        if (dx * dx + dy * dy < (nodeRadius(n) + 4) ** 2) {
+          hovered = n;
+          break;
+        }
+      }
+
+      if (hovered) {
+        showTooltip(e.clientX, e.clientY, hovered);
+        canvas.style.cursor = 'pointer';
+      } else {
+        tooltip.style.display = 'none';
+        canvas.style.cursor = 'grab';
+      }
+    });
+
+    canvas.addEventListener('mousedown', e => {
+      if (e.button === 1 || (e.button === 0 && !hovered)) {
+        isPanning = true;
+        panStartX = panX; panStartY = panY;
+        panStartMX = e.clientX; panStartMY = e.clientY;
+        canvas.style.cursor = 'grabbing';
+        return;
+      }
+      if (hovered && e.button === 0) {
+        dragging = hovered.id;
+        simRunning = false;
+        const wp = worldPos(e.clientX, e.clientY);
+        dragOffX = positions[dragging].x - wp.x;
+        dragOffY = positions[dragging].y - wp.y;
+      }
+    });
+
+    canvas.addEventListener('mouseup', () => {
+      isPanning = false;
+      dragging = null;
+      simRunning = true;
+      canvas.style.cursor = hovered ? 'pointer' : 'grab';
+    });
+
+    canvas.addEventListener('wheel', e => {
+      e.preventDefault();
+      const delta = e.deltaY > 0 ? 0.9 : 1.1;
+      const mx = e.clientX, my = e.clientY;
+      panX = mx - (mx - panX) * delta;
+      panY = my - (my - panY) * delta;
+      zoom *= delta;
+      zoom = Math.max(0.2, Math.min(5, zoom));
+    }, { passive: false });
+
+    function showTooltip(mx, my, n) {
+      const status = n.is_me ? 'you'
+        : n.completed ? 'completed ft_transcendence'
+        : (() => {
+          if (n.last_at) {
+            const days = (Date.now() - new Date(n.last_at)) / 86400000;
+            if (days > BLACKHOLE_DAYS) return 'blackholed';
+          }
+          return 'active';
+        })();
+
+      const first = n.first_at ? n.first_at.slice(0, 10) : '—';
+      const last  = n.last_at  ? n.last_at.slice(0, 10)  : '—';
+
+      tooltip.innerHTML = `
+        <strong>${n.id}</strong>
+        ${status}<br>
+        first seen: ${first}<br>
+        last seen: ${last}
+      `;
+      tooltip.style.display = 'block';
+      tooltip.style.left = (mx + 14) + 'px';
+      tooltip.style.top  = (my - 10) + 'px';
+    }
+
+    // ── Export ─────────────────────────────────────────────────────────────
+
+    function exportPNG() {
+      const link = document.createElement('a');
+      link.download = 'eval-graph.png';
+      link.href = canvas.toDataURL('image/png');
+      link.click();
+    }
+
+    // ── Init ───────────────────────────────────────────────────────────────
+
+    window.addEventListener('resize', () => { resize(); });
+    canvas.style.cursor = 'grab';
+    loadGraph();
+  </script>
+</body>
+</html>

@@ -1,0 +1,8 @@
+#! 0-eval-graph-namespace.yaml
+# Generated code, do not edit
+apiVersion: v1
+kind: Namespace
+metadata:
+    name: eval-graph
+    labels:
+        com.docker.compose.project: eval-graph

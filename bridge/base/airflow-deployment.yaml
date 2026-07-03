@@ -1,0 +1,75 @@
+#! airflow-deployment.yaml
+# Generated code, do not edit
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+    name: airflow
+    namespace: eval-graph
+    labels:
+        com.docker.compose.project: eval-graph
+        com.docker.compose.service: airflow
+spec:
+    replicas: 1
+    selector:
+        matchLabels:
+            com.docker.compose.project: eval-graph
+            com.docker.compose.service: airflow
+    strategy:
+        type: Recreate
+    template:
+        metadata:
+            labels:
+                com.docker.compose.project: eval-graph
+                com.docker.compose.service: airflow
+                com.docker.compose.network.default: "true"
+        spec:
+            restartPolicy: unless-stopped
+            containers:
+                - name: airflow
+                  image: eval-graph-airflow
+                  imagePullPolicy: IfNotPresent
+                  env:
+                    - name: AIRFLOW_ADMIN_PASSWORD
+                      value: "admin"
+                    - name: AIRFLOW__CORE__EXECUTOR
+                      value: "LocalExecutor"
+                    - name: AIRFLOW__CORE__LOAD_EXAMPLES
+                      value: "false"
+                    - name: AIRFLOW__DATABASE__SQL_ALCHEMY_CONN
+                      value: "postgresql+psycopg2://evalgraph:changeme@postgres/evalgraph"
+                    - name: AIRFLOW__WEBSERVER__SECRET_KEY
+                      value: "6dfe84232a6c8c77c0557eb46b106e742e72bd4612cd3f075709f2dc8a9d3284"
+                    - name: ANONYMISE
+                      value: "true"
+                    - name: CLOUDFLARE_TUNNEL_TOKEN
+                      value: ""
+                    - name: DB_HOST
+                      value: "postgres"
+                    - name: DB_NAME
+                      value: "evalgraph"
+                    - name: DB_PASSWORD
+                      value: "changeme"
+                    - name: DB_USER
+                      value: "evalgraph"
+                    - name: FORTY_TWO_CLIENT_ID
+                      value: "u-s4t2ud-cb4aff1f3c28392d122d6e69d8d795f09beca0a34b04be667ff91bf88f91086c"
+                    - name: FORTY_TWO_CLIENT_SECRET
+                      value: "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"
+                    - name: FORTY_TWO_LOGIN
+                      value: "jwadding"
+                    - name: FORTY_TWO_REDIRECT_URI
+                      value: "http://localhost/api/auth/callback"
+                    - name: JWT_SECRET
+                      value: "6dfe84232a6c8c77c0557eb46b106e742e72bd4612cd3f075709f2dc8a9d3284"
+                    - name: SESSION_EXPIRE_HOURS
+                      value: "24"
+                  ports:
+                    - name: airflow-8080
+                      containerPort: 8080
+                  volumeMounts:
+                    - name: opt-airflow-dags
+                      mountPath: /opt/airflow/dags
+            volumes:
+                - name: opt-airflow-dags
+                  hostPath:
+                    path: /Users/jack/github/eval-graph/airflow/dags
